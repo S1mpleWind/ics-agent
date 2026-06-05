@@ -16,10 +16,20 @@ class Tool:
     handler: ToolHandler
 
     def docs(self) -> str:
-        return (
-            f"- {self.name}: {self.description}\n"
-            f"  arguments schema: {json.dumps(self.schema, ensure_ascii=False)}"
-        )
+        # Compact function-signature style: name(req:type, opt?:type): desc
+        sig = self.name
+        props = self.schema.get("properties", {})
+        required = self.schema.get("required", [])
+        if props:
+            params = []
+            for pname, pinfo in props.items():
+                ptype = pinfo.get("type", "any") if isinstance(pinfo, dict) else "any"
+                if pname in required:
+                    params.append(f"{pname}:{ptype}")
+                else:
+                    params.append(f"{pname}?:{ptype}")
+            sig += "(" + ", ".join(params) + ")"
+        return f"- {sig}: {self.description}"
 
 
 # sandbox, 

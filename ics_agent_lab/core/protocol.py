@@ -29,27 +29,19 @@ class ManualJsonProtocol:
         memory_docs: str = "(none)",
     ) -> str:
         return (
-            "You are a helpful assistant.\n"
-            "Respond with exactly one JSON object only, ensure nothing outside JSON.\n"
+            "You are a helpful assistant. Respond with exactly one JSON object.\n"
+            '  {"type":"tool_call","name":"name","arguments":{}}\n'
+            '  {"type":"final","content":"answer"}\n'
+            "Rules: use tool_call for tools, final when done. "
+            "Consult skill docs for workflows. Use memory tools for long-lived facts.\n"
             "\n"
-            "Allowed response template:\n"
-            '{"type":"tool_call","name":"tool_name","arguments":{k:v}}\n'
-            '{"type":"final","content":"final answer for the user"}\n'
-            "\n"
-            "Rules:\n"
-            "- Choose Tool name from tool docs and Use tool_call when you need a tool.\n"
-            "- Tool arguments must be a JSON object.\n"
-            "- Use final only when you are done.\n"
-            "- If the user asks for a task-specific workflow, consult the skill docs first and VERY STRICTLY follow its instruction.\n"
-            "- If a long-lived fact is needed, consult the memory docs and use memory tools as needed.\n"
-            "\n"
-            "Available tools:\n"
+            "Tools:\n"
             f"{tool_docs}\n"
             "\n"
-            "Available skills:\n"
+            "Skills:\n"
             f"{skill_docs}\n"
             "\n"
-            "Available memories:\n"
+            "Memories:\n"
             f"{memory_docs}"
         )
 
