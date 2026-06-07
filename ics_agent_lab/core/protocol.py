@@ -28,22 +28,19 @@ class ManualJsonProtocol:
         skill_docs: str = "(none)",
         memory_docs: str = "(none)",
     ) -> str:
-        return (
-            "You are a helpful assistant. Respond with exactly one JSON object.\n"
+        parts = [
+            "Respond with exactly one JSON object.\n"
             '  {"type":"tool_call","name":"name","arguments":{}}\n'
             '  {"type":"final","content":"answer"}\n'
             "Rules: use tool_call for tools, final when done. "
-            "Consult skill docs for workflows. Use memory tools for long-lived facts.\n"
-            "\n"
-            "Tools:\n"
-            f"{tool_docs}\n"
-            "\n"
-            "Skills:\n"
-            f"{skill_docs}\n"
-            "\n"
-            "Memories:\n"
-            f"{memory_docs}"
-        )
+            "Consult skill docs. Use memory tools for facts.\n"
+            f"Tools:\n{tool_docs}",
+        ]
+        if skill_docs and skill_docs != "(none)":
+            parts.append(f"Skills:\n{skill_docs}")
+        if memory_docs and memory_docs != "(none)":
+            parts.append(f"Memories:\n{memory_docs}")
+        return "\n\n".join(parts)
 
     def parse(self, text: str) -> ParsedMessage | ParseError:
         raw = text.strip()

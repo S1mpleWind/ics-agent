@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -14,39 +14,30 @@ from .trace import TraceRecorder
 
 
 # ---------------------------------------------------------------------------
-# Token estimation helpers – prefer actual LLM usage when available
+# Token estimation helpers
 # ---------------------------------------------------------------------------
 
 def _char_token_weight(ch: str) -> float:
-    """Rough per-character token multiplier by Unicode range."""
     cp = ord(ch)
-    if cp < 0x80:
-        return 0.25       # ASCII ≈ 4 chars / token
-    if cp < 0x0800:
-        return 0.5        # Latin extensions, Greek, Cyrillic, Arabic
-    if cp < 0x10000:
-        return 1.5        # CJK, Hangul, most BMP
-    return 2.0            # Supplementary planes (emoji, rare han)
+    if cp < 0x80: return 0.25
+    if cp < 0x0800: return 0.5
+    if cp < 0x10000: return 1.5
+    return 2.0
 
 
 def estimate_content_tokens(text: str) -> int:
-    """Fast per-character token estimate without an external tokenizer."""
-    if not text:
-        return 0
-    total = 0.0
-    for ch in text:
-        total += _char_token_weight(ch)
+    if not text: return 0
+    total = sum(_char_token_weight(ch) for ch in text)
     return max(1, int(total))
 
 
 def estimate_message_tokens(msg: Message) -> int:
-    """Estimate tokens for a single message including role overhead."""
     content = msg.get("content", "")
     if isinstance(content, str):
         tokens = estimate_content_tokens(content)
     else:
         tokens = len(str(content)) // 4
-    return tokens + 4  # ~4 tokens for role label
+    return tokens + 4
 
 
 def estimate_messages_tokens(messages: list[Message]) -> int:
@@ -62,23 +53,17 @@ def estimate_messages_tokens(messages: list[Message]) -> int:
 class AgentConfig:
     max_steps: int = 100
     max_parse_repairs: int = 2
-    tool_history_compact_after_tool_calls: int = 10
-    compact_after_messages: int = 20
+    compact_after_messages: int = 10
     compact_recent_messages: int = 5
-    compact_summary_limit: int = 6000
-    tool_result_limit: int = 5800
+    compact_summary_limit: int = 4000
+    tool_result_limit: int = 3500
     estimated_token_limit: int = 12000
-    llm_compact_high_water: int = 18000
-    llm_compact_low_water: int = 10000
+    llm_compact_high_water: int = 10000
+    llm_compact_low_water: int = 6000
     llm_compact_cooldown_steps: int = 7
-    # Non-LLM compaction options
-    use_non_llm_compact: bool = True
-    non_llm_compact_snippet_len: int = 200
-    # micro-compact truncation threshold per tool result (chars)
-    micro_compact_result_chars: int = 1500
-    # max chars to feed into LLM summary per old message
+    tool_history_compact_after_tool_calls: int = 10
+    micro_compact_result_chars: int = 2500
     llm_summary_input_chars: int = 3000
-    # max repair prompt chars
     max_repair_input_chars: int = 4000
 
 
@@ -103,8 +88,6 @@ class Agent:
         self.skill_docs = skill_docs
         self.memory_docs = memory_docs
         self.name = name
-
-        # Cached system prompt – rebuilt only when dependencies change.
         self._system_prompt_base: str = ""
 
     def save_trace(self, path: Path) -> None:
@@ -137,12 +120,11 @@ class Agent:
             num_msgs = len(messages)
             est_tokens = self._estimate_tokens_smart(messages, last_actual_total_tokens)
 
+            # Micro-compact: truncate old oversized tool results (zero LLM cost)
             if self._should_micro_compact(messages):
-                messages = self.micro_compact_tool_history(messages, est_tokens)
+                messages = self.micro_compact_tool_history(messages)
 
-            # if self._should_non_llm_compact(messages, num_msgs, est_tokens):
-            #     messages = self.compact_context_nonllm(messages, est_tokens)
-
+            # LLM compact: compress old context via summary
             if self._should_llm_compact(messages, num_msgs, est_tokens, step, last_llm_compact_step):
                 messages = self.compact_context(messages, est_tokens)
                 last_llm_compact_step = step
@@ -150,7 +132,6 @@ class Agent:
             response = self.llm.complete(messages)
             self.trace.add(step, "llm_response", agent=self.name, raw=response)
 
-            # Capture actual token usage for smarter estimation next round.
             usage = getattr(self.llm, "last_usage", None)
             if isinstance(usage, dict):
                 last_actual_total_tokens = usage.get("total_tokens")
@@ -166,7 +147,7 @@ class Agent:
                 parse_repairs_used += 1
                 messages.append({"role": "user", "content": self._build_repair_prompt(parsed_res.raw, parsed_res.reason)})
                 continue
-            
+
             if parsed_res.kind == "tool_call":
                 tool_name = parsed_res.name or ""
                 tool_arguments = parsed_res.arguments or {}
@@ -175,10 +156,13 @@ class Agent:
 
                 tool_result = raw_tool_result
                 if len(tool_result) > self.config.tool_result_limit:
-                    tool_result = tool_result[: self.config.tool_result_limit] + "..."
+                    tool_result = tool_result[:self.config.tool_result_limit] + "..."
 
                 self.trace.add(step, "tool_call", agent=self.name, name=tool_name, arguments=tool_arguments, result=tool_result)
-                messages.append({"role": "assistant", "content": response})
+                messages.append({"role": "assistant", "content": json.dumps(
+                    {"type": "tool_call", "name": tool_name, "arguments": tool_arguments},
+                    separators=(",", ":"),
+                )})
                 messages.append({
                     "role": "user",
                     "content": f"Tool `{tool_name}` result:\n{tool_result}"
@@ -188,9 +172,8 @@ class Agent:
             if parsed_res.kind == "final":
                 final_content = parsed_res.content or ""
                 self.trace.add(step, "final", agent=self.name, content=final_content)
-                messages.append({"role": "assistant", "content": response})
                 return final_content
-            
+
             fallback = "Unsupported protocol message."
             self.trace.add(step, "final", agent=self.name, content=fallback)
             return fallback
@@ -203,10 +186,7 @@ class Agent:
     # Smart token estimation (anchor-based)
     # ------------------------------------------------------------------
 
-    def _estimate_tokens_smart(
-        self, messages: list[Message], last_actual_total: int | None
-    ) -> int:
-        """Estimate tokens using LLM's reported usage as anchor."""
+    def _estimate_tokens_smart(self, messages: list[Message], last_actual_total: int | None) -> int:
         if last_actual_total is not None:
             new_count = len(messages)
             added = min(2, new_count)
@@ -222,65 +202,99 @@ class Agent:
 
     def _build_repair_prompt(self, bad_text: str, reason: str) -> str:
         max_len = self.config.max_repair_input_chars
-        truncated = bad_text
-        if len(bad_text) > max_len:
-            truncated = bad_text[:max_len] + "...[truncated]"
+        truncated = bad_text if len(bad_text) <= max_len else bad_text[:max_len] + "...[truncated]"
         return self.protocol.repair_prompt(truncated, reason)
 
+    # ------------------------------------------------------------------
+    # Memory trace
+    # ------------------------------------------------------------------
+
     def _record_memory_trace(self, step: int, tool_name: str, tool_result: str) -> None:
-        if tool_name not in {"read_memory", "save_memory"}: return
+        if tool_name not in {"read_memory", "save_memory"}:
+            return
         payload = self._parse_tool_json(tool_result)
-        if not isinstance(payload, dict) or payload.get("ok") is not True: return
+        if not isinstance(payload, dict) or payload.get("ok") is not True:
+            return
         key = payload.get("key")
-        if not isinstance(key, str) or not key.strip(): return
+        if not isinstance(key, str) or not key.strip():
+            return
         event = "memory_retrieve" if tool_name == "read_memory" else "memory_write"
         self.trace.add(step, event, agent=self.name, key=key)
 
-    def _parse_tool_json(self, text: str) -> dict[str, Any] | None:
+    @staticmethod
+    def _parse_tool_json(text: str) -> dict[str, Any] | None:
         try:
             payload = json.loads(text)
             return payload if isinstance(payload, dict) else None
-        except: return None
-    
-    def micro_compact_tool_history(self, messages: list[Message], estimate: int) -> list[Message]:
-        """Tier 1: Intelligent local truncation using Tool Registry metadata."""
+        except Exception:
+            return None
+
+    # ------------------------------------------------------------------
+    # Micro-compact: truncate old oversized tool results (zero LLM cost)
+    # ------------------------------------------------------------------
+
+    def _should_micro_compact(self, messages: list[Message]) -> bool:
+        tool_result_count = sum(1 for m in messages if self._is_tool_result_message(m))
+        return tool_result_count >= self.config.tool_history_compact_after_tool_calls
+
+    def micro_compact_tool_history(self, messages: list[Message]) -> list[Message]:
         keep_recent = max(0, int(self.config.compact_recent_messages))
         if len(messages) <= keep_recent:
             return messages
 
-        threshold_chars = self.config.micro_compact_result_chars
-        tool_count = 0
+        threshold = self.config.micro_compact_result_chars
         truncated_count = 0
+        # Reverse: newest tool result first, so oldest get truncated first
+        new_msgs: list[Message] = [messages[0]]
+        kept = 0
 
-        # Forward traversal – O(n) instead of O(n²) insert(1,…)
-        new_msgs: list[Message] = [messages[0]]  # system prompt
-        for msg in messages[1:]:
+        for msg in reversed(messages[1:]):
             if self._is_tool_result_message(msg):
-                tool_count += 1
+                kept += 1
                 content = msg.get("content", "")
-                if (
-                    tool_count > self.config.tool_history_compact_after_tool_calls
-                    and tool_count > keep_recent
-                    and len(content) > threshold_chars
-                ):
+                if kept > keep_recent and len(content) > threshold:
                     msg = msg.copy()
-                    msg["content"] = (
-                        content[: threshold_chars - 50]
-                        + "... [truncated]"
-                    )
+                    msg["content"] = content[:threshold - 50] + "... [trunc]"
                     truncated_count += 1
-            new_msgs.append(msg)
+            new_msgs.insert(1, msg)
 
         if truncated_count:
-            self.trace.add(
-                0,
-                "tool_history_compacted",
-                agent=self.name,
-                original_count=len(messages),
-                truncated_count=truncated_count,
-            )
-
+            self.trace.add(0, "tool_history_compacted", agent=self.name,
+                           original_count=len(messages), truncated_count=truncated_count)
         return new_msgs
+
+    # ------------------------------------------------------------------
+    # LLM compact: compress old context via summary
+    # ------------------------------------------------------------------
+
+    def _should_llm_compact(
+        self, messages: list[Message], num_msgs: int, est_tokens: int,
+        step: int, last_llm_compact_step: int,
+    ) -> bool:
+        keep = max(0, int(self.config.compact_recent_messages))
+        if len(messages) <= 1 + keep:
+            return False
+        if step - last_llm_compact_step < max(0, int(self.config.llm_compact_cooldown_steps)):
+            return False
+
+        if keep > 0:
+            recent_tokens = estimate_messages_tokens(messages[-keep:])
+            old_tokens = est_tokens - recent_tokens
+        else:
+            old_tokens = est_tokens
+            recent_tokens = 0
+
+        if num_msgs >= self.config.compact_after_messages:
+            return old_tokens >= self.config.llm_compact_high_water
+        if est_tokens >= self.config.llm_compact_high_water:
+            return True
+        if old_tokens >= self.config.llm_compact_high_water:
+            return True
+        if old_tokens >= self.config.compact_summary_limit:
+            return False
+        if old_tokens >= self.config.llm_compact_low_water and old_tokens >= 2 * max(1, recent_tokens):
+            return True
+        return False
 
     def compact_context(self, messages: list[Message], estimate: int) -> list[Message]:
         max_limit = int(min(self.config.compact_summary_limit, 0.3 * estimate))
@@ -290,7 +304,6 @@ class Agent:
         if len(messages) <= 1 + keep:
             return messages
 
-        # Use cached base system prompt (built once per session).
         base_system = self._system_prompt_base or self.protocol.build_system_prompt(
             self.tools.docs(), self.skill_docs, self.memory_docs
         )
@@ -313,13 +326,9 @@ class Agent:
         old_text = "\n\n".join(render(m) for m in old_msgs)
         recent_text = "\n\n".join(render(m) for m in recent_msgs)
 
-        # Compact summary instruction (~40 tokens vs ~150 before).
         instruct = (
-            "Summarize OLD history as a structured list. "
-            "Be brief. Preserve: 1) goal, 2) key actions & outcomes, "
-            "3) file paths & symbols, 4) decisions/constraints, "
-            "5) next step. "
-            f"Target {min_limit}-{max_limit} chars."
+            f"Summarize OLD history. Keep: goal, actions & outcomes, files, "
+            f"next step. Target {min_limit}-{max_limit} chars."
         )
         summary_messages = [
             {"role": "system", "content": instruct},
@@ -342,68 +351,12 @@ class Agent:
         self.trace.add(0, "context_compacted", agent=self.name, original_count=len(messages))
         return new_messages
 
+    # ------------------------------------------------------------------
+    # Helpers
+    # ------------------------------------------------------------------
 
-    def _should_micro_compact(self, messages: list[Message]) -> bool:
-        tool_result_count = sum(1 for msg in messages if self._is_tool_result_message(msg))
-        if tool_result_count >= self.config.tool_history_compact_after_tool_calls:
-            return True
-
-        return any(
-            isinstance(msg.get("content", ""), str)
-            and len(msg.get("content", "")) > self.config.tool_result_limit
-            for msg in messages
-        )
-
-    def _should_non_llm_compact(self, messages: list[Message], num_msgs: int, est_tokens: int) -> bool:
-        if not getattr(self.config, "use_non_llm_compact", False):
-            return False
-
-        keep = max(0, int(self.config.compact_recent_messages))
-        if len(messages) <= 1 + keep:
-            return False
-
-        return (
-            num_msgs >= self.config.compact_after_messages
-            or est_tokens >= self.config.estimated_token_limit
-        )
-
-    def _should_llm_compact(
-        self,
-        messages: list[Message],
-        num_msgs: int,
-        est_tokens: int,
-        step: int,
-        last_llm_compact_step: int,
-    ) -> bool:
-        keep = max(0, int(self.config.compact_recent_messages))
-        if len(messages) <= 1 + keep:
-            return False
-
-        if step - last_llm_compact_step < max(0, int(self.config.llm_compact_cooldown_steps)):
-            return False
-
-        # Reuse already-computed est_tokens instead of re-traversing.
-        if keep > 0:
-            recent_tokens = estimate_messages_tokens(messages[-keep:])
-            old_tokens = est_tokens - recent_tokens
-        else:
-            old_tokens = est_tokens
-            recent_tokens = 0
-
-        if num_msgs >= self.config.compact_after_messages:
-            return old_tokens >= self.config.llm_compact_high_water
-        if est_tokens >= self.config.llm_compact_high_water:
-            return True
-        if old_tokens >= self.config.llm_compact_high_water:
-            return True
-        if old_tokens >= self.config.compact_summary_limit:
-            return False
-        if old_tokens >= self.config.llm_compact_low_water and old_tokens >= 2 * max(1, recent_tokens):
-            return True
-
-        return False
-
-    def _is_tool_result_message(self, message: Message) -> bool:
+    @staticmethod
+    def _is_tool_result_message(message: Message) -> bool:
         content = message.get("content", "")
         return (
             message.get("role") == "user"
@@ -411,150 +364,3 @@ class Agent:
             and content.startswith("Tool `")
             and "result:" in content
         )
-    
-    #? some aborted functions
-
-    # def _is_history_summary_message(self, message: Message) -> bool:
-    #     return (
-    #         message.get("role") == "system"
-    #         and isinstance(message.get("content"), str)
-    #         and message["content"].startswith("[HISTORY SUMMARY]")
-    #     )
-
-
-    def compact_context_nonllm(self, messages: list[Message], estimate: int) -> list[Message]:
-        """Non-LLM compaction: deterministic, low-cost summarization that
-        extracts key IDs, paths, tool outputs, failures, evidence lines and
-        next-steps without calling an external model.
-        """
-        keep = max(0, int(self.config.compact_recent_messages))
-        if len(messages) <= 1 + keep:
-            return messages
-
-        # base system prompt (clean build)
-        system_msg = messages[0]
-        if isinstance(system_msg, dict):
-            base_system = system_msg.get("content", "")
-        else:
-            base_system = str(system_msg)
-
-        retained = messages[1:]
-        recent_msgs = retained[-keep:] if keep > 0 else []
-        old_msgs = retained[:-keep] if keep > 0 else retained
-
-        key_ids: set[str] = set()
-        paths: set[str] = set()
-        tool_summaries: list[dict[str, Any]] = []
-        failures: list[str] = []
-        evidences: list[str] = []
-        next_steps: list[str] = []
-
-        err_re = re.compile(r"error|failed|exception|traceback|timeout|denied|forbidden|\bok\":\s*false|status:\s*failed", re.I)
-        path_re = re.compile(r"(/[A-Za-z0-9_./\-]+)")
-        id_re = re.compile(r"\b[A-Za-z0-9_-]{8,}\b")
-        next_re = re.compile(r"\b(next steps?|todo|plan|follow up)\b", re.I)
-
-        snippet_len = int(self.config.non_llm_compact_snippet_len)
-
-        for msg in old_msgs:
-            content = msg.get("content", "") if isinstance(msg, dict) else str(msg)
-            role = msg.get("role", "") if isinstance(msg, dict) else ""
-
-            if self._is_tool_result_message(msg):
-                # try to extract JSON payload from the text
-                parsed = None
-                idx = content.find("{")
-                if idx != -1:
-                    candidate = content[idx:]
-                    try:
-                        parsed = json.loads(candidate)
-                    except Exception:
-                        parsed = None
-
-                info: dict[str, Any] = {
-                    "role": role,
-                    "size": len(content),
-                    "snippet_head": content[:snippet_len],
-                    "snippet_tail": content[-snippet_len:],
-                }
-                if isinstance(parsed, dict):
-                    info["keys"] = list(parsed.keys())[:10]
-                    if "key" in parsed and isinstance(parsed["key"], str):
-                        key_ids.add(parsed["key"])
-                    info["ok"] = parsed.get("ok")
-                tool_summaries.append(info)
-                # evidence may include status-like fields
-                if parsed and isinstance(parsed, dict):
-                    for k, v in parsed.items():
-                        if isinstance(v, str) and len(v) > 0 and path_re.search(v):
-                            paths.add(v)
-
-            else:
-                # free text: scan for failures, paths, ids, next-steps
-                lines = [ln.strip() for ln in str(content).splitlines() if ln.strip()]
-                matched_flag = False
-                for ln in lines:
-                    if err_re.search(ln):
-                        failures.append(ln)
-                        evidences.append(ln)
-                        matched_flag = True
-                    for m in path_re.findall(ln):
-                        paths.add(m)
-                    for iid in id_re.findall(ln):
-                        key_ids.add(iid)
-                    if next_re.search(ln):
-                        next_steps.append(ln)
-                        matched_flag = True
-                if not matched_flag and lines:
-                    # keep a small snippet as evidence
-                    evidences.append(lines[0][:snippet_len])
-
-        parts: list[str] = []
-        # Goal: prefer the first non-empty line of the base system prompt
-        goal = (base_system or "").splitlines()
-        if goal:
-            first_goal = goal[0].strip()
-            if first_goal:
-                parts.append("GOAL: " + first_goal)
-
-        if key_ids:
-            parts.append("KEY_IDS: " + ", ".join(list(key_ids)[:20]))
-        if paths:
-            parts.append("PATHS: " + ", ".join(list(paths)[:20]))
-
-        if failures:
-            parts.append("FAILURES:")
-            for f in failures[:20]:
-                parts.append("- " + f)
-
-        if tool_summaries:
-            parts.append("TOOL_OUTPUTS:")
-            for t in tool_summaries[:50]:
-                keys = t.get("keys") or []
-                parts.append(
-                    "- size={size}, keys={keys}, head={head}...".format(
-                        size=t.get("size"), keys=keys, head=t.get("snippet_head", "")[:120]
-                    )
-                )
-
-        if evidences:
-            parts.append("EVIDENCE:")
-            for e in evidences[:50]:
-                parts.append("- " + e)
-
-        if next_steps:
-            parts.append("NEXT_STEPS:")
-            for n in next_steps[:20]:
-                parts.append("- " + n)
-
-        summary = "\n".join(parts).strip()
-        limit = int(self.config.compact_summary_limit)
-        if len(summary) > limit:
-            summary = summary[: max(0, limit - 3)] + "..."
-
-        new_system_content = "[HISTORY SUMMARY]\n" + summary + "\n\n" + base_system
-        new_system_msg = {"role": "system", "content": new_system_content}
-        new_messages = [new_system_msg] + recent_msgs
-
-        self.trace.add(0, "context_compacted_nonllm", agent=self.name, original_count=len(messages), retained_recent=len(recent_msgs))
-        return new_messages
