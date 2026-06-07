@@ -53,18 +53,18 @@ def estimate_messages_tokens(messages: list[Message]) -> int:
 class AgentConfig:
     max_steps: int = 100
     max_parse_repairs: int = 2
-    compact_after_messages: int = 10
+    compact_after_messages: int = 6
     compact_recent_messages: int = 5
-    compact_summary_limit: int = 4000
-    tool_result_limit: int = 3500
+    compact_summary_limit: int = 800
+    tool_result_limit: int = 1200
     estimated_token_limit: int = 12000
-    llm_compact_high_water: int = 10000
-    llm_compact_low_water: int = 6000
-    llm_compact_cooldown_steps: int = 7
+    llm_compact_high_water: int = 4000
+    llm_compact_low_water: int = 2000
+    llm_compact_cooldown_steps: int = 2
     tool_history_compact_after_tool_calls: int = 10
     micro_compact_result_chars: int = 2500
-    llm_summary_input_chars: int = 3000
-    max_repair_input_chars: int = 4000
+    llm_summary_input_chars: int = 600
+    max_repair_input_chars: int = 2000
 
 
 class Agent:
@@ -121,8 +121,8 @@ class Agent:
             est_tokens = self._estimate_tokens_smart(messages, last_actual_total_tokens)
 
             # Micro-compact: truncate old oversized tool results (zero LLM cost)
-            if self._should_micro_compact(messages):
-                messages = self.micro_compact_tool_history(messages)
+            # if self._should_micro_compact(messages):
+            #     messages = self.micro_compact_tool_history(messages)
 
             # LLM compact: compress old context via summary
             if self._should_llm_compact(messages, num_msgs, est_tokens, step, last_llm_compact_step):
@@ -248,6 +248,7 @@ class Agent:
         new_msgs: list[Message] = [messages[0]]
         kept = 0
 
+        #注意使用reversed，来遍历
         for msg in reversed(messages[1:]):
             if self._is_tool_result_message(msg):
                 kept += 1
@@ -298,7 +299,7 @@ class Agent:
 
     def compact_context(self, messages: list[Message], estimate: int) -> list[Message]:
         max_limit = int(min(self.config.compact_summary_limit, 0.3 * estimate))
-        min_limit = int(max(2000, estimate * 0.2))
+        min_limit = int(min(max(300, estimate * 0.05), max_limit))
 
         keep = max(0, int(self.config.compact_recent_messages))
         if len(messages) <= 1 + keep:
