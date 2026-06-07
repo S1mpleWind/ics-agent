@@ -64,7 +64,16 @@ class ManualJsonProtocol:
                 candidate_texts.append(raw[start : end + 1].strip())
 
         last_error = "Invalid JSON response."
-        for candidate in candidate_texts:
+        # 容错：模型有时一次输出多个 JSON 对象（如用换行分隔）
+        # 拆分成单独行，取第一个合法的 JSON
+        multi_candidates = list(candidate_texts)
+        for base in candidate_texts:
+            for line in base.strip().splitlines():
+                line = line.strip()
+                if line.startswith("{"):
+                    multi_candidates.append(line)
+
+        for candidate in multi_candidates:
             try:
                 payload = json.loads(candidate)
             except json.JSONDecodeError as exc:

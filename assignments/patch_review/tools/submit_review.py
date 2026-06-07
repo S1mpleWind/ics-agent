@@ -38,7 +38,7 @@ def make_tool(workspace: Workspace) -> Tool:
                 },
                 "comments": {
                     "type": "string", 
-                    "description": "Short review comments explaining risks, suggesting fixes, and requesting regression tests."
+                    "description": "Review comments. eg. You Must name 'path traversal', recommend 'workspace.resolve(path)', and request a regression test."
                 }
             },
         },

@@ -31,7 +31,7 @@ def make_tool(workspace: Workspace) -> Tool:
 
     return Tool(
         name="list_files",
-        description="List files inside the lab workspace.",
+        description="List files inside the lab workspace. Set recursive=true for nested files; without it only top-level entries are listed.",
         schema={
             "type": "object",
             "required": ["path"],
