@@ -55,15 +55,15 @@ class AgentConfig:
     max_parse_repairs: int = 2
     compact_after_messages: int = 5
     compact_recent_messages: int = 4
-    compact_summary_limit: int = 3000
+    compact_summary_limit: int = 3100
     tool_result_limit: int = 850
 
-    llm_compact_token_threshold: int = 9200
+    llm_compact_token_threshold: int = 9500
     llm_compact_cooldown_steps: int = 4
-    llm_summary_input_chars: int = 2000
+    llm_summary_input_chars: int = 1000
 
-    tool_history_compact_after_tool_calls: int = 10
-    micro_compact_result_chars: int = 500
+    tool_history_compact_after_tool_calls: int = 8
+    micro_compact_result_chars: int = 440
 
     max_repair_input_chars: int = 2000
 
