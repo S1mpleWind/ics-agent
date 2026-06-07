@@ -38,7 +38,7 @@ def make_tool(workspace: Workspace) -> Tool:
                 },
                 "comments": {
                     "type": "string", 
-                    "description": "Brief review comments explaining risks, suggesting fixes, and requesting regression tests."
+                    "description": "Short review comments explaining risks, suggesting fixes, and requesting regression tests."
                 }
             },
         },

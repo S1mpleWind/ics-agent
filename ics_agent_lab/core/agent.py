@@ -63,7 +63,7 @@ class AgentConfig:
     llm_summary_input_chars: int = 1000
 
     tool_history_compact_after_tool_calls: int = 8
-    micro_compact_result_chars: int = 440
+    micro_compact_result_chars: int = 450
 
     max_repair_input_chars: int = 2000
 

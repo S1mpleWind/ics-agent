@@ -20,4 +20,4 @@ Use this skill when the user asks you to review a patch, diff, or code change fo
 - **Missing tests:** Require regression tests that cover normal behavior and boundary/attack cases.
 
 ## Final Answer
-Confirm the review submission, give the short verdict, and ensure `review.txt` was written.
+Response that `review.txt` was written.
