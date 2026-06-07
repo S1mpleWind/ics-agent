@@ -29,11 +29,11 @@ class ManualJsonProtocol:
         memory_docs: str = "(none)",
     ) -> str:
         parts = [
-            "Respond with exactly one JSON object.\n"
+            "Output exactly one JSON object.\n"
             '  {"type":"tool_call","name":"name","arguments":{}}\n'
             '  {"type":"final","content":"answer"}\n'
-            "Rules: use tool_call for tools, final when done. "
-            "Consult skill docs. Use memory tools for facts.\n"
+            "Use tool_call for tools, final when done.\n"
+            "For workflows load skill first. Use memory tools for facts across sessions.\n"
             f"Tools:\n{tool_docs}",
         ]
         if skill_docs and skill_docs != "(none)":

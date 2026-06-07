@@ -53,17 +53,18 @@ def estimate_messages_tokens(messages: list[Message]) -> int:
 class AgentConfig:
     max_steps: int = 100
     max_parse_repairs: int = 2
-    compact_after_messages: int = 6
-    compact_recent_messages: int = 5
-    compact_summary_limit: int = 800
-    tool_result_limit: int = 1200
-    estimated_token_limit: int = 12000
-    llm_compact_high_water: int = 4000
-    llm_compact_low_water: int = 2000
-    llm_compact_cooldown_steps: int = 2
+    compact_after_messages: int = 5
+    compact_recent_messages: int = 4
+    compact_summary_limit: int = 3000
+    tool_result_limit: int = 850
+
+    llm_compact_token_threshold: int = 9200
+    llm_compact_cooldown_steps: int = 4
+    llm_summary_input_chars: int = 2000
+
     tool_history_compact_after_tool_calls: int = 10
-    micro_compact_result_chars: int = 2500
-    llm_summary_input_chars: int = 600
+    micro_compact_result_chars: int = 500
+
     max_repair_input_chars: int = 2000
 
 
@@ -120,9 +121,9 @@ class Agent:
             num_msgs = len(messages)
             est_tokens = self._estimate_tokens_smart(messages, last_actual_total_tokens)
 
-            # Micro-compact: truncate old oversized tool results (zero LLM cost)
-            # if self._should_micro_compact(messages):
-            #     messages = self.micro_compact_tool_history(messages)
+            #Micro-compact: truncate old oversized tool results (zero LLM cost)
+            if self._should_micro_compact(messages):
+                messages = self.micro_compact_tool_history(messages)
 
             # LLM compact: compress old context via summary
             if self._should_llm_compact(messages, num_msgs, est_tokens, step, last_llm_compact_step):
@@ -277,25 +278,8 @@ class Agent:
             return False
         if step - last_llm_compact_step < max(0, int(self.config.llm_compact_cooldown_steps)):
             return False
-
-        if keep > 0:
-            recent_tokens = estimate_messages_tokens(messages[-keep:])
-            old_tokens = est_tokens - recent_tokens
-        else:
-            old_tokens = est_tokens
-            recent_tokens = 0
-
-        if num_msgs >= self.config.compact_after_messages:
-            return old_tokens >= self.config.llm_compact_high_water
-        if est_tokens >= self.config.llm_compact_high_water:
-            return True
-        if old_tokens >= self.config.llm_compact_high_water:
-            return True
-        if old_tokens >= self.config.compact_summary_limit:
-            return False
-        if old_tokens >= self.config.llm_compact_low_water and old_tokens >= 2 * max(1, recent_tokens):
-            return True
-        return False
+        old_tokens = est_tokens - estimate_messages_tokens(messages[-keep:]) if keep > 0 else est_tokens
+        return old_tokens >= self.config.llm_compact_token_threshold
 
     def compact_context(self, messages: list[Message], estimate: int) -> list[Message]:
         max_limit = int(min(self.config.compact_summary_limit, 0.3 * estimate))
@@ -345,7 +329,7 @@ class Agent:
         if isinstance(base_system, str) and "[HISTORY SUMMARY]" in base_system:
             base_system = base_system.split("[HISTORY SUMMARY]")[-1].lstrip()
 
-        new_system_content = f"[HISTORY SUMMARY]\n{summary}\n\n{base_system}"
+        new_system_content = f"{base_system}\n\n[HISTORY SUMMARY]\n{summary}"
         new_system_msg: Message = {"role": "system", "content": new_system_content}
         new_messages = [new_system_msg] + recent_msgs
 
