@@ -53,6 +53,8 @@ def estimate_messages_tokens(messages: list[Message]) -> int:
 class AgentConfig:
     max_steps: int = 100
     max_parse_repairs: int = 2
+
+    # llm compact config
     compact_after_messages: int = 5
     compact_recent_messages: int = 4
     compact_summary_limit: int = 3100
@@ -62,9 +64,11 @@ class AgentConfig:
     llm_compact_cooldown_steps: int = 4
     llm_summary_input_chars: int = 1000
 
+    # micro compact
     tool_history_compact_after_tool_calls: int = 8
     micro_compact_result_chars: int = 450
 
+    # repair config
     max_repair_input_chars: int = 2000
 
 

@@ -29,10 +29,10 @@ class ManualJsonProtocol:
         memory_docs: str = "(none)",
     ) -> str:
         parts = [
-            "Output exactly one JSON object.\n"
+            "Always Answer in exactly one JSON object.\n"
             '  {"type":"tool_call","name":"name","arguments":{}}\n'
             '  {"type":"final","content":"answer"}\n'
-            "Use tool_call for tools, final when done.\n"
+            "Use 'tool_call' for tools, 'final' when done.\n"
             "For workflows load skill first. Use memory tools for facts across sessions.\n"
             f"Tools:\n{tool_docs}",
         ]
@@ -103,6 +103,9 @@ class ManualJsonProtocol:
 
             last_error = "JSON object must have `type` equal to `tool_call` or `final`."
 
+        # 纯文本 fallback：模型有时忘记 JSON 包裹，直接当 final 处理
+        if raw.strip():
+            return ParsedMessage(kind="final", content=raw.strip())
         return ParseError(raw=text, reason=last_error)
 
     def repair_prompt(self, bad_text: str, reason: str) -> str:
