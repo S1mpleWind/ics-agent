@@ -21,6 +21,7 @@ class OpenRouterChatTransport(LLMTransport):
     This class intentionally does not pass `tools`, `tool_choice`, or any
     built-in agent feature. The lab agent owns the protocol and loop.
     """
+    #
 
     model: str | None = None
     fallback_model: str | None = None

@@ -137,6 +137,7 @@ class Agent:
             response = self.llm.complete(messages)
             self.trace.add(step, "llm_response", agent=self.name, raw=response)
 
+            # 从返回中提取token
             usage = getattr(self.llm, "last_usage", None)
             if isinstance(usage, dict):
                 last_actual_total_tokens = usage.get("total_tokens")
@@ -211,7 +212,7 @@ class Agent:
         return self.protocol.repair_prompt(truncated, reason)
 
     # ------------------------------------------------------------------
-    # Memory trace
+    # Memory trace record
     # ------------------------------------------------------------------
 
     def _record_memory_trace(self, step: int, tool_name: str, tool_result: str) -> None:
@@ -234,9 +235,9 @@ class Agent:
         except Exception:
             return None
 
-    # ------------------------------------------------------------------
-    # Micro-compact: truncate old oversized tool results (zero LLM cost)
-    # ------------------------------------------------------------------
+    # --------------------------------------------------
+    # Micro-compact: truncate old oversized tool results
+    # --------------------------------------------------
 
     def _should_micro_compact(self, messages: list[Message]) -> bool:
         tool_result_count = sum(1 for m in messages if self._is_tool_result_message(m))
